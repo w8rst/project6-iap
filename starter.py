@@ -188,12 +188,14 @@ def plot_curves(history, title):
 class CNN(nn.Module):
     def __init__(self) -> None:
         super().__init__()
-        # TODO: two conv blocks (conv, ReLU, max-pool), then Linear(..., 64), Linear(64, 10)
+        self.features = nn.Sequential(
+            nn.Conv2d(1, 16, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2),
+            nn.Conv2d(16, 32, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2))
+        self.classifier = nn.Sequential(nn.Flatten(), nn.Linear(32*7*7,64), nn.ReLU(), nn.Linear(64, 10))
+# TODO: two conv blocks (conv, ReLU, max-pool), then Linear(..., 64), Linear(64, 10)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        # TODO
-        raise NotImplementedError
-
+        return self.classifier(self.features(x))
 
 # ---------- Part 4: analysis ----------
 def predict_all(model: nn.Module, loader: DataLoader) -> tuple[np.ndarray, np.ndarray]:
@@ -234,3 +236,18 @@ if __name__ == "__main__":
     )
     plot_curves(mlp_hist, "MLP")
     print(f"MLP parameters: {count_parameters(mlp)}, training time: {mlp_time:.1f}s")
+
+    # print the tensor shapes after each layer in the model
+    x = xsamples[:1]
+    for layer in [*CNN().features, *CNN().classifier]:
+        x = layer(x)
+        print(f"{type(layer).__name__:10s} -> {tuple(x.shape)}")
+
+    # train the CNN once
+    the_cnn = CNN()
+    hist, secs = fit(the_cnn, train_loader, val_loader, epochs=10, learning_rate=1e-3)
+    print(f"CNN: {count_parameters(mlp)} parameters")
+    print(f"training time {secs:.1f} s")
+    print(f"final training accuracy {hist['train_acc'][-1]:.3f}, ",
+          f"final val acc {hist['val_acc'][-1]:.3f}, lowest val loss at epoch {int(np.argmin(hist['val_loss'])) + 1}")
+    plot_curves(hist, "CNN training")
