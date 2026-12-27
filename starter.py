@@ -4,6 +4,7 @@ from typing import Callable
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
+from sklearn.metrics import ConfusionMatrixDisplay, confusion_matrix
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset, random_split
 from torchvision import datasets
@@ -11,6 +12,8 @@ from torchvision import datasets
 SEED = 0
 torch.manual_seed(SEED)
 np.random.seed(SEED)
+
+LINE = "-" * 80 + "\n"
 
 CLASSES = [
     "T-shirt/top",
@@ -73,7 +76,8 @@ def show_some_images(n_rows, n_cols, xsamples, ysamples):
         ax.axis("off")
     plt.tight_layout()
     fig.savefig("example_images.png", dpi=120)
-    plt.show()
+    # plt.show()
+    plt.close(fig)
 
 
 # ---------- Part 2: MLP and training code ----------
@@ -181,7 +185,8 @@ def plot_curves(history, title):
         a.legend()
     plt.tight_layout()
     fig.savefig(f"{title.lower()}_curves.png", dpi=120)
-    plt.show()
+    # plt.show()
+    plt.close(fig)
 
 
 # ---------- Part 3: CNN ----------
@@ -189,34 +194,62 @@ class CNN(nn.Module):
     def __init__(self) -> None:
         super().__init__()
         self.features = nn.Sequential(
-            nn.Conv2d(1, 16, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2),
-            nn.Conv2d(16, 32, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2))
-        self.classifier = nn.Sequential(nn.Flatten(), nn.Linear(32*7*7,64), nn.ReLU(), nn.Linear(64, 10))
-# TODO: two conv blocks (conv, ReLU, max-pool), then Linear(..., 64), Linear(64, 10)
+            nn.Conv2d(1, 16, 3, padding=1),
+            nn.ReLU(),
+            nn.MaxPool2d(2),
+            nn.Conv2d(16, 32, 3, padding=1),
+            nn.ReLU(),
+            nn.MaxPool2d(2),
+        )
+        self.classifier = nn.Sequential(
+            nn.Flatten(), nn.Linear(32 * 7 * 7, 64), nn.ReLU(), nn.Linear(64, 10)
+        )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.classifier(self.features(x))
 
+
 # ---------- Part 4: analysis ----------
 def predict_all(model: nn.Module, loader: DataLoader) -> tuple[np.ndarray, np.ndarray]:
     """Return (true labels, predicted labels) as numpy arrays."""
-    # TODO
-    raise NotImplementedError
+    model.eval()
+    y_true, y_pred = [], []
+    with torch.no_grad():
+        for xb, yb in loader:
+            y_true.append(yb.numpy())
+            y_pred.append(model(xb).argmax(dim=1).numpy())
+    return np.concatenate(y_true), np.concatenate(y_pred)
 
 
 def evaluate_shifted(model: nn.Module, loader: DataLoader, shift: int = 3) -> float:
     """Accuracy when every image is shifted `shift` pixels to the right."""
-    # TODO: use torch.roll on the image batch
-    raise NotImplementedError
+    model.eval()
+    correct = 0
+    total = 0
+    with torch.no_grad():
+        for xb, yb in loader:
+            xb_shifted = torch.roll(xb, shifts=shift, dims=-1)
+            preds = model(xb_shifted).argmax(dim=1)
+            correct += (preds == yb).sum().item()
+            total += len(xb)
+    return correct / total
 
 
 def plot_filters(my_cnn_model):
     w = my_cnn_model.features[0].weight.detach()  # shape (16, 1, 3, 3)
-    m = w.abs().max()  # maximum value in the filter/weight matrices
-    fig, axes = plt.subplots(2, 8, figsize=(10, 3))  # 2 x 8 images
-    for ax, f in zip(axes.ravel(), w):
-        ax.imshow(f[0], cmap="bwr", vmin=-m, vmax=m)
-    # TODO complete
+    m = w.abs().max().item()  # maximum value in the filter/weight matrices
+    fig, axes = plt.subplots(
+        2, 8, figsize=(10, 3), layout="constrained"
+    )  # 2 x 8 images
+    for i, (ax, f) in enumerate(zip(axes.ravel(), w)):
+        im = ax.imshow(f[0], cmap="bwr", vmin=-m, vmax=m)
+        ax.set_title(f"Filter {i}", fontsize=9)
+        ax.axis("off")
+    fig.suptitle("First Conv2d layer filters (3×3)")
+    fig.colorbar(im, ax=axes, shrink=0.8, label="weight")
+    fig.savefig("cnn_filters.png", dpi=120)
+    # plt.show()
+    plt.close(fig)
 
 
 if __name__ == "__main__":
@@ -228,7 +261,7 @@ if __name__ == "__main__":
     for name, count in zip(CLASSES, counts):
         print(f"{name}: {count.item()}")
 
-    # TODO: train MLP and CNN with fit(), then run the analysis of Task 4
+    # MLP
     torch.manual_seed(SEED)
     mlp = MLP()
     mlp_hist, mlp_time = fit(
@@ -237,6 +270,8 @@ if __name__ == "__main__":
     plot_curves(mlp_hist, "MLP")
     print(f"MLP parameters: {count_parameters(mlp)}, training time: {mlp_time:.1f}s")
 
+    # CNN
+    torch.manual_seed(SEED)
     # print the tensor shapes after each layer in the model
     x = xsamples[:1]
     for layer in [*CNN().features, *CNN().classifier]:
@@ -246,6 +281,115 @@ if __name__ == "__main__":
     the_cnn = CNN()
     hist, secs = fit(the_cnn, train_loader, val_loader, epochs=10, learning_rate=1e-3)
     print(f"CNN parameters: {count_parameters(the_cnn)}, training time: {secs:.1f}s")
-    print(f"final training accuracy {hist['train_acc'][-1]:.3f}, ",
-          f"final val acc {hist['val_acc'][-1]:.3f}, lowest val loss at epoch {int(np.argmin(hist['val_loss'])) + 1}")
-    plot_curves(hist, "CNN training")
+    print(
+        f"final training accuracy {hist['train_acc'][-1]:.3f}, ",
+        f"final val acc {hist['val_acc'][-1]:.3f}, lowest val loss at epoch {int(np.argmin(hist['val_loss'])) + 1}",
+    )
+    plot_curves(hist, "CNN")
+
+    # comparing test accuracy of both models
+    print(f"{LINE}MLP/CNN comparison pretrained\n{LINE}")
+    loss_fn = nn.CrossEntropyLoss()
+    mlp_test_loss, mlp_test_acc = evaluate(mlp, test_loader, loss_fn)
+    cnn_test_loss, cnn_test_acc = evaluate(the_cnn, test_loader, loss_fn)
+    results = [
+        (
+            "MLP",
+            count_parameters(mlp),
+            mlp_time,
+            max(mlp_hist["val_acc"]),
+            mlp_test_acc,
+        ),
+        ("CNN", count_parameters(the_cnn), secs, max(hist["val_acc"]), cnn_test_acc),
+    ]
+    print(
+        f"| {'Model':<5} | {'Parameters':>10} | {'Training time (s)':>17} "
+        f"| {'Best validation accuracy':>24} | {'Test accuracy':>13} |"
+    )
+    print(f"| {'-' * 5} | {'-' * 10} | {'-' * 17} | {'-' * 24} | {'-' * 13} |")
+    for name, params, t, best_val, test_acc in results:
+        print(
+            f"| {name:<5} | {params:>10,} | {t:>17.1f} "
+            f"| {best_val:>24.3f} | {test_acc:>13.3f} |"
+        )
+
+    # Confusion matrix
+    print(f"{LINE}Confusion matrices\n{LINE}")
+    for name, model in (("MLP", mlp), ("CNN", the_cnn)):
+        y_true, y_pred = predict_all(model, test_loader)
+        cm = confusion_matrix(y_true, y_pred, labels=range(len(CLASSES)))
+        print(f"{name} confusion matrix:\n{cm}\n")
+
+        fig, ax = plt.subplots(figsize=(8, 7))
+        ConfusionMatrixDisplay(cm, display_labels=CLASSES).plot(
+            ax=ax, cmap="Blues", colorbar=True, xticks_rotation="vertical"
+        )
+        ax.set_title(f"{name} confusion matrix (test set)")
+        plt.tight_layout()
+        fig.savefig(f"{name.lower()}_confusion_matrix.png", dpi=120)
+        plt.close(fig)
+
+        # Top 3 most frequent confusions (exclude diagonal i == j)
+        errors = [
+            (cm[i, j], i, j)
+            for i in range(len(CLASSES))
+            for j in range(len(CLASSES))
+            if i != j
+        ]
+        errors.sort(reverse=True)
+        print(f"{name} top 3 confusions:")
+        for count, true_cls, pred_cls in errors[:3]:
+            print(f"  true {CLASSES[true_cls]} -> pred {CLASSES[pred_cls]}: {count}")
+
+        # Plot 4 misclassified test images
+        X_test = test_loader.dataset.tensors[0]
+        wrong_idx = np.where(y_true != y_pred)[0][:4]
+        fig, axes = plt.subplots(1, 4, figsize=(10, 3))
+        for ax, idx in zip(axes, wrong_idx):
+            ax.imshow(X_test[idx].squeeze(0), cmap="gray_r")
+            ax.set_title(f"True: {CLASSES[y_true[idx]]}\nPred: {CLASSES[y_pred[idx]]}")
+            ax.axis("off")
+        fig.suptitle(f"{name}: 4 misclassified test images")
+        plt.tight_layout()
+        fig.savefig(f"{name.lower()}_misclassified.png", dpi=120)
+        plt.close(fig)
+
+    # shifted images
+    print(f"{LINE}Shifted test images (3 pixels right)\n{LINE}")
+    mlp_shifted_acc = evaluate_shifted(mlp, test_loader, shift=3)
+    cnn_shifted_acc = evaluate_shifted(the_cnn, test_loader, shift=3)
+    print(
+        f"MLP test accuracy (shifted +3 px): {mlp_shifted_acc:.3f} (was {mlp_test_acc:.3f})"
+    )
+    print(
+        f"CNN test accuracy (shifted +3 px): {cnn_shifted_acc:.3f} (was {cnn_test_acc:.3f})"
+    )
+
+    plot_filters(the_cnn)
+
+    print(f"{LINE}MLP/CNN comparison\n{LINE}")
+    loss_fn = nn.CrossEntropyLoss()
+    trained = {}
+    rows = {}
+    for name, make in (("MLP", MLP), ("CNN", CNN)):
+        accs, secs_list = [], []
+        for seed in range(3):
+            torch.manual_seed(seed)
+            model = make()
+            _, secs = fit(
+                model, train_loader, val_loader, epochs=10, learning_rate=1e-3
+            )
+            trained[(name, seed)] = model
+            accs.append(evaluate(model, test_loader, loss_fn)[1])
+            secs_list.append(secs)
+        rows[name] = (
+            count_parameters(model),
+            np.mean(secs_list),
+            np.mean(accs),
+            np.std(accs),
+        )
+    print(
+        f"{'model':5s} {'params':>7s} {'time [s]':>9s} {'test acc (mean +- std, 3 seeds)':>34s}"
+    )
+    for name, (p, s, m, sd) in rows.items():
+        print(f"{name:5s} {p:7d} {s:9.1f} {m:20.3f} +- {sd:.3f}")
