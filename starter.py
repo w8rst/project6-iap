@@ -243,11 +243,9 @@ if __name__ == "__main__":
         x = layer(x)
         print(f"{type(layer).__name__:10s} -> {tuple(x.shape)}")
 
-    # train the CNN once
     the_cnn = CNN()
     hist, secs = fit(the_cnn, train_loader, val_loader, epochs=10, learning_rate=1e-3)
-    print(f"CNN: {count_parameters(mlp)} parameters")
-    print(f"training time {secs:.1f} s")
+    print(f"CNN parameters: {count_parameters(the_cnn)}, training time: {secs:.1f}s")
     print(f"final training accuracy {hist['train_acc'][-1]:.3f}, ",
           f"final val acc {hist['val_acc'][-1]:.3f}, lowest val loss at epoch {int(np.argmin(hist['val_loss'])) + 1}")
     plot_curves(hist, "CNN training")
